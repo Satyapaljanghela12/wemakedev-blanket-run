@@ -1,0 +1,125 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run single winter drive
+Parameters:
+  WebOrigin:
+    Type: String
+    AllowedPattern: 'https://[a-zA-Z0-9.-]+'
+    Description: Amplify branch origin without a trailing slash
+Resources:
+  Drive:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+  Pool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+      UsernameConfiguration: {CaseSensitive: false}
+  Coordinators:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {GroupName: coordinator, UserPoolId: !Ref Pool}
+  Volunteers:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: {GroupName: volunteer, UserPoolId: !Ref Pool}
+  Domain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Sub 'blanket-run-${AWS::AccountId}-${AWS::Region}'
+      UserPoolId: !Ref Pool
+  PublicClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Pool
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Sub '${WebOrigin}/']
+      LogoutURLs: [!Sub '${WebOrigin}/']
+      PreventUserExistenceErrors: ENABLED
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: [!Ref WebOrigin]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [Authorization, Content-Type]
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: '$request.header.Authorization'
+            AuthorizationScopes: [openid]
+            JwtConfiguration:
+              issuer: !GetAtt Pool.ProviderURL
+              audience: [!Ref PublicClient]
+  Board:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints: [src/handler.ts]
+        Target: es2023
+        Format: esm
+        OutExtension: [.js=.mjs]
+        Minify: false
+        Sourcemap: true
+        External: ['@aws-sdk/*']
+    Properties:
+      CodeUri: backend/
+      Handler: handler.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref Drive
+          NODE_OPTIONS: --enable-source-maps
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:Query]
+              Resource: !GetAtt Drive.Arn
+      Events:
+        ReadBoard:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/board', Method: GET}
+        AddPoint:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/points', Method: POST}
+        AddRequest:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/requests', Method: POST}
+        AddPickup:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/pickups', Method: POST}
+        Claim:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/pickups/{id}/claim', Method: POST}
+        Release:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/pickups/{id}/release', Method: POST}
+        Deliver:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/pickups/{id}/deliver', Method: POST}
+        Cancel:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/pickups/{id}/cancel', Method: POST}
+Outputs:
+  TableName: {Value: !Ref Drive}
+  PoolId: {Value: !Ref Pool}
+  Issuer: {Value: !GetAtt Pool.ProviderURL}
+  ClientId: {Value: !Ref PublicClient}
+  LoginOrigin:
+    Value: !Sub 'https://${Domain}.auth.${AWS::Region}.amazoncognito.com'
+  ApiUrl:
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'

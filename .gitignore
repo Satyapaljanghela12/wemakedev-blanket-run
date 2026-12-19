@@ -1,0 +1,15 @@
+.local/
+.venv/
+.aws-sam/
+.env*
+!.env.example
+test-results/
+playwright-report/
+node_modules/
+dist/
+*.log
+*.zip
+*.mp4
+*.webm
+samconfig.toml
+.kiro/
