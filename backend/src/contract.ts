@@ -36,6 +36,7 @@ export interface Pickup {
   quantity: number
   status: PickupStatus
   claimedBy: string | null // Cognito sub; set on claim, kept on delivery, cleared on release
+  volunteerName?: string // Verified username for the coordinator's assignment history
   version: number
   createdAt: string
   updatedAt: string
@@ -53,7 +54,7 @@ export interface PickupLabels {
 }
 export type CoordinatorPickup = Pickup & PickupLabels
 // Volunteers only receive OPEN pickups and their own; non-OPEN therefore implies "mine".
-export type VolunteerPickup = Omit<Pickup, 'claimedBy'> & PickupLabels
+export type VolunteerPickup = Omit<Pickup, 'claimedBy' | 'volunteerName'> & PickupLabels
 
 export type Board =
   | {

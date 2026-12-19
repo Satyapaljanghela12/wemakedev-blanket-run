@@ -40,6 +40,14 @@ Open [the local board](http://127.0.0.1:5173). Leave the Vite variables unset fo
 
 The gateway binds to 127.0.0.1 on port 8012. It seeds the drive and issues temporary, tab-scoped demo sessions through the Vite proxy. Never expose the local gateway publicly. Only the handler is a Lambda entry point.
 
+### Volunteer tracking
+
+When a volunteer claims a pickup, the coordinator sees their name and a map under **Active deliveries**. Each active pickup has its own simulated van, ETA, distance and blanket count. The owner sees their route on their claimed card. The coordinator board checks for changes every five seconds while visible.
+
+The illustration uses fictional roads and time since the claim. Refreshing does not restart a trip. No device location is collected. Arrival waits for manual delivery confirmation. Release removes the assignment, and confirmed deliveries keep the volunteer's name on the coordinator board.
+
+Run `npx tsx scripts/map-check.ts` from `backend/` with the local app running to check the two roles in Chrome with isolated fixtures.
+
 ### Seed and repeat
 
 ```powershell
@@ -54,7 +62,7 @@ The default seed uses stable point, request and run IDs. Repeating it preserves 
 
 From `backend/`, run `npx tsx scripts/browser-check.ts` with all three development servers running and Google Chrome installed. This changes the local drive. It creates a pickup, retries a simulated 503, synchronizes two separate browser contexts, verifies the winner and loser, checks reload and delivery, exercises 360 px layouts, releases and cancels a second task and tests both add forms. Screenshots go to `.local/check/`.
 
-Stop the development servers with Ctrl+C before the backend suite. Vitest starts its own database on 8011 and stops it on teardown.
+Vitest starts its own database on 8011 or on 8013 when the local demo is running, then stops that test database on teardown.
 
 ```powershell
 # From the repository root
@@ -68,7 +76,7 @@ cd ..
 
 ### Local verification on 19 December 2026
 
-All 22 Vitest tests passed across four files. The property suite runs 200 cases per property, including command sequences that check the ledger after each step. The table reports one full suite run and a separate browser check. These are local measurements. DynamoDB Local serializes transactions, so cloud contention still needs a live check.
+All 23 Vitest tests passed across four files. The property suite runs 200 cases per property, including command sequences that check the ledger after each step. The table reports one full suite run and a separate browser check. These are local measurements. DynamoDB Local serializes transactions, so cloud contention still needs a live check.
 
 | Check | Observed outcome |
 | --- | --- |

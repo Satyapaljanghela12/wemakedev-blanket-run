@@ -142,6 +142,8 @@ export function decideTransition(
   // claim -> caller; deliver -> existing owner (== caller, checked above); release/cancel -> null
   const claimedBy = action === 'claim' ? caller.sub : action === 'deliver' ? old.claimedBy : null
   const next: Pickup = { ...old, status, claimedBy, version: old.version + 1, updatedAt: now }
+  if (action === 'claim') next.volunteerName = caller.username
+  if (!claimedBy) delete next.volunteerName
   if (status === 'DELIVERED') next.deliveredAt = now
   return { kind: 'write', next }
 }
@@ -155,7 +157,7 @@ function labelled(t: Pickup, p?: Point, r?: ShelterRequest): CoordinatorPickup {
     requestDirections: r?.directions ?? '',
   }
 }
-function privateView({ claimedBy, ...rest }: CoordinatorPickup) {
+function privateView({ claimedBy, volunteerName, ...rest }: CoordinatorPickup) {
   return rest
 }
 export function viewPickup(caller: Caller, t: Pickup, p: Point, r: ShelterRequest): PickupResponse {

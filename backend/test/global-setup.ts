@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { once } from 'node:events'
 
-function ready() {
+function ready(port: number) {
   return new Promise<boolean>((resolve) => {
-    const socket = connect(8011, '127.0.0.1')
+    const socket = connect(port, '127.0.0.1')
     socket.once('connect', () => {
       socket.destroy()
       resolve(true)
@@ -15,13 +15,15 @@ function ready() {
   })
 }
 export default async function setup() {
+  // Preserve the user's in-memory drive if the demo is running.
+  const port = (await ready(8011)) ? 8013 : 8011
+  if (await ready(port)) throw new Error('Both test database ports are busy.')
   Object.assign(process.env, {
-    AWS_ENDPOINT_URL_DYNAMODB: 'http://127.0.0.1:8011',
+    AWS_ENDPOINT_URL_DYNAMODB: 'http://127.0.0.1:' + port,
     AWS_REGION: 'us-east-1',
     AWS_ACCESS_KEY_ID: 'local',
     AWS_SECRET_ACCESS_KEY: 'local',
   })
-  if (await ready()) throw new Error('Stop the development database on port 8011 before running tests.')
   const cwd = fileURLToPath(new URL('../../', import.meta.url))
   const java = spawn(
     '.local/jdk21.0.13_1/bin/java',
@@ -31,7 +33,7 @@ export default async function setup() {
       '.local/ddb/DynamoDBLocal.jar',
       '-inMemory',
       '-port',
-      '8011',
+      String(port),
       '-disableTelemetry',
     ],
     { cwd, windowsHide: true, stdio: 'inherit' },
@@ -44,7 +46,7 @@ export default async function setup() {
   for (let i = 0; i < 100; i++) {
     if (failure) throw failure
     if (java.exitCode !== null) break
-    if (await ready())
+    if (await ready(port))
       return async () => {
         java.kill()
         await closed

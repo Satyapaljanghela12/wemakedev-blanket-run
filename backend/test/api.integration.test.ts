@@ -5,7 +5,9 @@ process.env.TABLE_NAME = 'BlanketTest' + randomUUID()
 const store = await import('../src/store.js')
 const { handler } = await import('../src/handler.js')
 beforeAll(async () => {
-  expect(process.env.AWS_ENDPOINT_URL_DYNAMODB).toBe('http://127.0.0.1:8011')
+  expect(['http://127.0.0.1:8011', 'http://127.0.0.1:8013']).toContain(
+    process.env.AWS_ENDPOINT_URL_DYNAMODB,
+  )
   await store.createTable()
 })
 afterEach(() => {
@@ -88,6 +90,25 @@ it('creates once, claims and delivers all ten blankets', async () => {
     version: 3,
   })
   expect(await counts(f)).toEqual([0, 0, 0, 0])
+})
+
+it('shows the verified assignee only to coordinators across release, reassignment and delivery', async () => {
+  const f = await fixture()
+  const path = '/pickups/' + f.pickupId
+  const assignment = async () => (await getBoard()).pickups.find((t) => t.id === f.pickupId)
+  await post('/pickups', f)
+  const claim = await post(path + '/claim', { version: 1, volunteerName: 'someone else' }, 'maya')
+  expect(claim.data).not.toHaveProperty('volunteerName')
+  expect(await assignment()).toMatchObject({ volunteerName: 'maya', status: 'CLAIMED' })
+  expect((await getBoard('maya')).pickups.find((t) => t.id === f.pickupId)).not.toHaveProperty(
+    'volunteerName',
+  )
+  await post(path + '/release', { version: 2 }, 'maya')
+  expect(await assignment()).not.toHaveProperty('volunteerName')
+  await post(path + '/claim', { version: 3 }, 'arjun')
+  expect(await assignment()).toMatchObject({ volunteerName: 'arjun', status: 'CLAIMED' })
+  await post(path + '/deliver', { version: 4 }, 'arjun')
+  expect(await assignment()).toMatchObject({ volunteerName: 'arjun', status: 'DELIVERED' })
 })
 
 it('20 claim and duplicate delivery races each have one committed effect', async () => {

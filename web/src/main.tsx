@@ -26,6 +26,7 @@ import type { Board, PickupResponse, PointView, RequestView } from './api'
 import '@fontsource-variable/dm-sans/index.css'
 import '@fontsource-variable/manrope/index.css'
 import './style.css'
+import { ActiveTrips, TripTracker, assignee } from './Tracking'
 
 const labels = { OPEN: 'Open', CLAIMED: 'Claimed', DELIVERED: 'Delivered', CANCELLED: 'Cancelled' }
 const titles = {
@@ -294,6 +295,13 @@ function RunList({
               {p.status === 'DELIVERED' ? <CircleCheck /> : p.status === 'CLAIMED' ? <Clock3 /> : <i />}
               {labels[p.status]}
             </span>
+            {admin && (
+              <span className="assignment">
+                <small>{p.status === 'DELIVERED' ? 'Delivered by' : 'Assigned to'}</small>
+                {assignee(p) || (p.status === 'CANCELLED' ? '—' : 'Unassigned')}
+              </span>
+            )}
+            {!admin && p.status === 'CLAIMED' && <TripTracker key={p.version} trip={p} />}
             <div className="actions">
               {admin && p.status === 'OPEN' && (
                 <button className="cancel" disabled={disabled} onClick={() => open(p)}>
@@ -357,9 +365,9 @@ function App() {
         : 'Unable to reach the board. Check your connection and try again.',
     )
   }
-  async function refresh(keepMessage = false) {
+  async function refresh(keepMessage = false, background = false) {
     const id = ++request.current
-    setLoading(true)
+    if (!background) setLoading(true)
     try {
       const result = await api<Board>('/board')
       if (request.current === id) {
@@ -402,6 +410,25 @@ function App() {
     window.addEventListener('focus', focus)
     return () => window.removeEventListener('focus', focus)
   }, [board])
+  useEffect(() => {
+    if (
+      !board ||
+      loading ||
+      busy ||
+      stale ||
+      modal ||
+      (!admin && !board.pickups.some((p) => p.status === 'CLAIMED'))
+    )
+      return
+    let polling = false
+    const timer = window.setInterval(async () => {
+      if (document.hidden || saving.current || polling) return
+      polling = true
+      await refresh(true, true)
+      polling = false
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [board, loading, busy, stale, modal, admin])
   useEffect(() => {
     if (modal) dialog.current?.showModal()
     else dialog.current?.close()
@@ -566,6 +593,7 @@ function App() {
           )}
         </div>
         {!modal && alert}
+        {admin && board && <ActiveTrips pickups={board.pickups} />}
         {!board && loading && (
           <p className="empty" role="status">
             <LoaderCircle className="spin" />
@@ -649,4 +677,6 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+const root = createRoot(document.getElementById('root')!)
+root.render(<App />)
+if (import.meta.hot) import.meta.hot.dispose(() => root.unmount())
