@@ -27,6 +27,8 @@ import '@fontsource-variable/dm-sans/index.css'
 import '@fontsource-variable/manrope/index.css'
 import './style.css'
 import { ActiveTrips, TripTracker, assignee } from './Tracking'
+import { DriveOverview, Planner, VolunteerImpact } from './DriveOverview'
+import type { Suggestion } from './planner'
 
 const labels = { OPEN: 'Open', CLAIMED: 'Claimed', DELIVERED: 'Delivered', CANCELLED: 'Cancelled' }
 const titles = {
@@ -35,7 +37,7 @@ const titles = {
   pickups: 'Create pickup',
 }
 type FormKind = keyof typeof titles
-type Modal = FormKind | PickupResponse
+type Modal = FormKind | 'plan' | PickupResponse
 type Submit = (path: string, data: object, message: string) => Promise<boolean>
 const names: Record<string, string> = { coordinator: 'Coordinator', maya: 'Maya', arjun: 'Arjun' }
 const quantity = (n: number) => n + (n === 1 ? ' blanket' : ' blankets')
@@ -73,7 +75,20 @@ function Inventory({
           <tbody>
             {sites.map((s) => (
               <tr key={s.id}>
-                <td title={s.directions}>{s.name}</td>
+                <td title={s.directions}>
+                  {s.name}
+                  {'needed' in s && (
+                    <small className={'gap-label' + (s.available ? '' : ' covered')}>
+                      {s.available
+                        ? s.available + ' unassigned'
+                        : s.needed
+                          ? 'Fully assigned'
+                          : s.requested
+                            ? 'Fulfilled'
+                            : 'No demand'}
+                    </small>
+                  )}
+                </td>
                 <td>{'needed' in s ? s.needed : s.onHand}</td>
                 <td>
                   <span className="number">{shelter ? s.reserved : s.available}</span>
@@ -91,18 +106,20 @@ function Inventory({
 
 function Editor({
   kind,
+  suggested,
   board,
   submit,
   busy,
 }: {
   kind: FormKind
+  suggested?: Suggestion
   board: Extract<Board, { role: 'coordinator' }>
   submit: Submit
   busy: boolean
 }) {
-  const [pointId, setPoint] = useState('')
-  const [requestId, setRequest] = useState('')
-  const [count, setCount] = useState('')
+  const [pointId, setPoint] = useState(suggested?.point.id ?? '')
+  const [requestId, setRequest] = useState(suggested?.request.id ?? '')
+  const [count, setCount] = useState(suggested ? String(suggested.quantity) : '')
   const [name, setName] = useState('')
   const [directions, setDirections] = useState('')
   const attempt = useRef({ key: '', id: '' })
@@ -225,7 +242,13 @@ function RunList({
   const admin = board.role === 'coordinator'
   const filters = ['All', ...Object.values(labels).filter((f) => admin || f !== 'Cancelled')]
   const [filter, setFilter] = useState(filters[0])
-  const tasks = board.pickups.filter((t) => filter === 'All' || labels[t.status] === filter)
+  const [capacity, setCapacity] = useState('')
+  const capacityFilter = !admin && (filter === 'All' || filter === 'Open')
+  const matching = board.pickups.filter((t) => filter === 'All' || labels[t.status] === filter)
+  const tasks = matching.filter(
+    (t) => !capacityFilter || !capacity || t.status !== 'OPEN' || t.quantity <= Number(capacity),
+  )
+  const limited = tasks.length !== matching.length
   const act = async (p: PickupResponse, action: string) => {
     const success = await submit(
       '/pickups/' + p.id + '/' + action,
@@ -257,17 +280,40 @@ function RunList({
           ))}
         </div>
       </div>
+      {capacityFilter && (
+        <div className="capacity">
+          <label>
+            {' '}
+            I can carry
+            <select value={capacity} onChange={(e) => setCapacity(e.target.value)}>
+              <option value="">Any quantity</option>
+              {[5, 10, 15, 20, 30, 50].map((n) => (
+                <option key={n} value={n}>
+                  Up to {n} blankets
+                </option>
+              ))}
+            </select>
+          </label>
+          {limited && <button onClick={() => setCapacity('')}>Show all sizes</button>}
+        </div>
+      )}
       {!tasks.length && (
         <div className="empty">
           <PackageOpen />
           <strong>
-            {filter === 'All' ? 'No pickups yet' : 'No ' + filter.toLowerCase() + ' pickups'}
+            {limited
+              ? 'No pickups fit this load'
+              : filter === 'All'
+                ? 'No pickups yet'
+                : 'No ' + filter.toLowerCase() + ' pickups'}
           </strong>
-          {filter === 'Open'
-            ? 'New pickups will appear here.'
-            : filter === 'All'
-              ? 'Create a pickup to get started.'
-              : 'Choose another filter to see more pickups.'}
+          {limited
+            ? 'Try a larger carrying capacity.'
+            : filter === 'Open'
+              ? 'New pickups will appear here.'
+              : filter === 'All'
+                ? 'Create a pickup to get started.'
+                : 'Choose another filter to see more pickups.'}
         </div>
       )}
       <div className={admin ? 'rows' : 'cards'}>
@@ -338,6 +384,8 @@ function App() {
   const [signedOut, setSignedOut] = useState(false)
   const [busy, setBusy] = useState(false)
   const [modal, setModal] = useState<Modal>()
+  const [suggested, setSuggested] = useState<Suggestion>()
+  const [budget, setBudget] = useState<number>()
   const [error, setError] = useState('')
   const [stale, setStale] = useState(false)
   const [note, setNote] = useState('')
@@ -430,8 +478,14 @@ function App() {
     return () => clearInterval(timer)
   }, [board, loading, busy, stale, modal, admin])
   useEffect(() => {
-    if (modal) dialog.current?.showModal()
-    else dialog.current?.close()
+    if (modal) {
+      dialog.current?.showModal()
+      dialog.current?.scrollTo(0, 0)
+    } else {
+      dialog.current?.close()
+      setSuggested(undefined)
+      setBudget(undefined)
+    }
   }, [modal])
   useEffect(() => {
     if (!note) return
@@ -593,6 +647,10 @@ function App() {
           )}
         </div>
         {!modal && alert}
+        {board?.role === 'coordinator' && (
+          <DriveOverview board={board} disabled={busy || stale} plan={() => setModal('plan')} />
+        )}
+        {board?.role === 'volunteer' && <VolunteerImpact board={board} />}
         {admin && board && <ActiveTrips pickups={board.pickups} />}
         {!board && loading && (
           <p className="empty" role="status">
@@ -631,6 +689,7 @@ function App() {
         </div>
       )}
       <dialog
+        className={modal === 'plan' ? 'planner' : ''}
         ref={dialog}
         onCancel={(e) => {
           e.preventDefault()
@@ -641,14 +700,50 @@ function App() {
         {modal && board?.role === 'coordinator' && (
           <>
             <div className="sectionHead">
-              <h2 id="dialogTitle">{typeof modal === 'string' ? titles[modal] : 'Cancel pickup?'}</h2>
+              <h2 id="dialogTitle">
+                {modal === 'plan'
+                  ? 'Pickup planner'
+                  : typeof modal === 'string'
+                    ? titles[modal]
+                    : 'Cancel pickup?'}
+              </h2>
               <button aria-label="Close" disabled={busy} onClick={close}>
                 <X />
               </button>
             </div>
             {alert}
-            {typeof modal === 'string' ? (
-              <Editor kind={modal} board={board} submit={submit} busy={busy || stale} />
+            {modal === 'plan' ? (
+              <Planner
+                board={board}
+                amount={budget}
+                setAmount={setBudget}
+                review={(s) => {
+                  setSuggested(s)
+                  setModal('pickups')
+                }}
+              />
+            ) : typeof modal === 'string' ? (
+              <>
+                {suggested && (
+                  <button
+                    className="back-plan"
+                    disabled={busy}
+                    onClick={() => {
+                      setModal('plan')
+                      setError('')
+                    }}
+                  >
+                    ← Back to plan
+                  </button>
+                )}
+                <Editor
+                  kind={modal}
+                  suggested={suggested}
+                  board={board}
+                  submit={submit}
+                  busy={busy || stale}
+                />
+              </>
             ) : (
               <>
                 <p>

@@ -9,17 +9,21 @@ import type {
 export type { Board, PointView, RequestView, PickupResponse }
 import { UserManager, WebStorageStateStore } from 'oidc-client-ts'
 
-const env = import.meta.env
-export const local = env.DEV && !env.VITE_API_URL
-const base = local ? '/api' : env.VITE_API_URL
+export const local = import.meta.env.DEV && !import.meta.env.VITE_API_URL
+const base = local ? '/api' : import.meta.env.VITE_API_URL
 const origin = window.location.origin + '/'
-const login = env.VITE_LOGIN_ORIGIN
+const login = import.meta.env.VITE_LOGIN_ORIGIN
+const issuer = import.meta.env.VITE_ISSUER
+const clientId = import.meta.env.VITE_CLIENT_ID
 const manager =
   !local &&
   base &&
+  issuer &&
+  clientId &&
+  login &&
   new UserManager({
-    authority: env.VITE_ISSUER,
-    client_id: env.VITE_CLIENT_ID,
+    authority: issuer,
+    client_id: clientId,
     redirect_uri: origin,
     scope: 'openid',
     response_type: 'code',
@@ -27,10 +31,10 @@ const manager =
     automaticSilentRenew: false,
     userStore: new WebStorageStateStore({ store: sessionStorage }),
     metadata: {
-      issuer: env.VITE_ISSUER,
+      issuer,
       authorization_endpoint: login + '/oauth2/authorize',
       token_endpoint: login + '/oauth2/token',
-      jwks_uri: env.VITE_ISSUER + '/.well-known/jwks.json',
+      jwks_uri: issuer + '/.well-known/jwks.json',
     },
   })
 
@@ -61,9 +65,7 @@ export async function start() {
 export const signIn = () => manager.signinRedirect()
 export async function signOut() {
   await manager.removeUser()
-  location.assign(
-    login + '/logout?' + new URLSearchParams({ client_id: env.VITE_CLIENT_ID, logout_uri: origin }),
-  )
+  location.assign(login + '/logout?' + new URLSearchParams({ client_id: clientId, logout_uri: origin }))
 }
 
 export class Failure extends Error {

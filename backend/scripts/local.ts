@@ -4,7 +4,8 @@ import { seed } from './seed.js'
 await seed(true)
 const { handler } = await import('../src/handler.js')
 const sessions = new Map<string, string>()
-createServer(async (req, res) => {
+const port = Number(process.env.LOCAL_PORT ?? 8012)
+export const gateway = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json')
   res.setHeader('Cache-Control', 'no-store')
   try {
@@ -41,4 +42,6 @@ createServer(async (req, res) => {
     res.writeHead(500)
     res.end(JSON.stringify({ code: 'ERROR', message: 'Check the local server.' }))
   }
-}).listen(8012, '127.0.0.1', () => console.log('Local API on http://127.0.0.1:8012'))
+}).listen(port, '127.0.0.1', () => {
+  if (port) console.log('Local API on http://127.0.0.1:' + port)
+})

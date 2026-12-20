@@ -2,17 +2,17 @@
 
 **Blanket Run** is a shared pickup board for a winter blanket drive. Innov8ors (Piyush and Satyapal) built it for WeMakeDevs Winter Hacks 2026. All people, locations and quantities in the demo are fictional.
 
-A coordinator matches available blankets to a shelter request. Each pickup has one owner at a time. When the owner records delivery, stock and remaining demand change together. [Read the hackathon write-up](docs/submission.md).
+A coordinator can see which shelters still need blankets, preview a distribution plan and reserve stock for each trip. Volunteers filter open trips by carrying capacity. Each pickup has one owner at a time. When the owner records delivery, stock and remaining demand change together. [Read the hackathon write-up](docs/submission.md).
 
-![Coordinator board with the demo collection points and shelter requests](docs/board.png)
+![Coordinator board showing drive progress, Arjun's simulated route and the remaining requests](docs/board.png)
 
 ## Try it locally
 
 Use Node.js 22.21 or later in the 22.x line, npm and JDK 21. From the repository root, run the following in PowerShell. On Windows, use `npm.cmd` and `npx.cmd` if the PowerShell wrappers are disabled.
 
 ```powershell
-npm install --prefix backend
-npm install --prefix web
+npm ci --prefix backend
+npm ci --prefix web
 ```
 
 Download [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.DownloadingAndRunning.html) and [Corretto 21](https://docs.aws.amazon.com/corretto/latest/corretto-21-ug/downloads-list.html) for your OS. Extract them so these paths exist. Rename the extracted JDK folder if necessary. Local verification used DynamoDB Local 3.3.2.
@@ -40,13 +40,21 @@ Open [the local board](http://127.0.0.1:5173). Leave the Vite variables unset fo
 
 The gateway binds to 127.0.0.1 on port 8012. It seeds the drive and issues temporary, tab-scoped demo sessions through the Vite proxy. Never expose the local gateway publicly. Only the handler is a Lambda entry point.
 
+### Plan a distribution
+
+On a fresh drive, open **Plan pickups** and move the slider to 12. Out of 84 requested blankets, 33 are already assigned. The preview sends four blankets to Shelter A and eight to Hope House, leaving 39 unassigned. Choose **Review** to edit a trip. Only **Create pickup** reserves stock, one trip at a time. Open the planner again to calculate a new plan from the updated inventory.
+
+The [planner](web/src/planner.ts) counts both delivered and assigned blankets toward each shelter's coverage. It raises the lowest coverage percentages first, rounds to whole blankets and uses the smallest collection point that can supply each trip when possible. The coordinator can adjust for road conditions, urgency and volunteer availability.
+
+[View the 12-blanket preview](docs/planner.png)
+
 ### Volunteer tracking
 
 When a volunteer claims a pickup, the coordinator sees their name and a map under **Active deliveries**. Each active pickup has its own simulated van, ETA, distance and blanket count. The owner sees their route on their claimed card. The coordinator board checks for changes every five seconds while visible.
 
 The illustration uses fictional roads and time since the claim. Refreshing does not restart a trip. No device location is collected. Arrival waits for manual delivery confirmation. Release removes the assignment, and confirmed deliveries keep the volunteer's name on the coordinator board.
 
-Run `npx tsx scripts/map-check.ts` from `backend/` with the local app running to check the two roles in Chrome with isolated fixtures.
+Use **I can carry** on the volunteer board to filter open trips. Claimed trips stay visible regardless of capacity. After a delivery, the volunteer sees personal totals for blankets, trips and shelters reached.
 
 ### Seed and repeat
 
@@ -56,11 +64,15 @@ npm run seed -- --local
 npm run seed -- --local --minimal
 ```
 
-The default seed uses stable point, request and run IDs. Repeating it preserves existing pickups and deliveries. Each minimal run adds a fresh, uniquely tagged pair of locations and one open 10-blanket pickup for a new trial. It leaves the rest of the drive intact. Run the local browser check on a clean default seed before making changes.
+The default seed uses stable point, request and run IDs. Repeating it preserves existing pickups and deliveries. Each minimal run adds a fresh, uniquely tagged pair of locations and one open 10-blanket pickup for a new trial. It leaves the rest of the drive intact.
 
 ## Tests
 
-From `backend/`, run `npx tsx scripts/browser-check.ts` with all three development servers running and Google Chrome installed. This changes the local drive. It creates a pickup, retries a simulated 503, synchronizes two separate browser contexts, verifies the winner and loser, checks reload and delivery, exercises 360 px layouts, releases and cancels a second task and tests both add forms. Screenshots go to `.local/check/`.
+With Google Chrome installed and the local app running, run these checks from `backend/`.
+
+* `npx tsx scripts/browser-check.ts` uses a temporary local table and gateway so your drive stays intact. It tests planning, retries, competing claims, assignment names, delivery, reload, cancellation and mobile forms. Screenshots go to `.local/check/`.
+* `npx tsx scripts/map-check.ts` checks two simulated routes, volunteer privacy and automatic updates at three screen widths.
+* `npx tsx scripts/deployment-check.ts` builds with fictional AWS outputs and intercepts browser requests locally. It checks invalid configurations and the sign-in redirect without contacting AWS.
 
 Vitest starts its own database on 8011 or on 8013 when the local demo is running, then stops that test database on teardown.
 
@@ -74,9 +86,9 @@ npm run build
 cd ..
 ```
 
-### Local verification on 19 December 2026
+### Local verification on 20 December 2026
 
-All 23 Vitest tests passed across four files. The property suite runs 200 cases per property, including command sequences that check the ledger after each step. The table reports one full suite run and a separate browser check. These are local measurements. DynamoDB Local serializes transactions, so cloud contention still needs a live check.
+All 26 Vitest tests passed across five files. The suite includes 500 generated allocation plans and command sequences that check the ledger after each step. These are local measurements. Cloud contention still needs a live check.
 
 | Check | Observed outcome |
 | --- | --- |
@@ -88,6 +100,8 @@ All 23 Vitest tests passed across four files. The property suite runs 200 cases 
 | Forced failed create, deliver and cancel transactions | All three records unchanged in every case |
 | Independent Chrome sessions, Maya and Arjun | 1/1 with one winner. Arjun received 200 and Maya received 409 |
 | 360 px Chrome layout | Loading, empty, conflict, retry and confirmation passed. Delay and 503 were simulated |
+| Planner and capacity filters | Reviewed a 12-blanket plan, checked a five-blanket capacity and created a suggested trip on mobile |
+| Deployment configuration | Missing client ID and mismatched region rejected. Chrome verified the sign-in redirect with S256 PKCE |
 | Production web build, backend typecheck, SAM lint and build | Passed. Lambda output contained only handler.mjs and its source map |
 
 <p><img width="30%" src="docs/conflict.png" alt="Maya sees the conflict and a refreshed list"> <img width="30%" src="docs/claim.png" alt="Arjun can deliver or release"> <img width="30%" src="docs/delivered.png" alt="Delivery confirmation for ten blankets"></p>
@@ -114,17 +128,19 @@ Every transition checks a version. A duplicate claim or delivery by the owner su
 
 The hosted stack has **not been deployed or verified** in this local run. The template provisions DynamoDB on demand, a Cognito user pool with a public client and two groups, an HTTP API with a JWT authorizer and an ARM64 Node.js 22 Lambda. The function writes structured logs to CloudWatch. Amplify Hosting serves the frontend separately. AWS resources can incur charges.
 
-1. Install the AWS CLI and SAM CLI, configure an authorized profile and region, and check the account and budget. In Amplify Hosting connect this repository and the main branch. Use the repository root and [amplify.yml](amplify.yml). Note the branch HTTPS origin. The app needs its stack settings before sign-in will work.
+1. Install Node.js 22, the AWS CLI and SAM CLI, configure an authorized profile and region, and check the account and budget. In Amplify Hosting connect this repository and the main branch. Use the repository root and [amplify.yml](amplify.yml). Note the branch HTTPS origin. An initial build before the four stack settings are available will stop at the configuration check. Rebuild after step 3.
 2. From the repository root, build and deploy the backend. Use the Amplify origin without a trailing slash for `WebOrigin`. Review the changes and IAM role before confirming. The template limits table access to GetItem, PutItem and Query on the drive. The transaction uses conditional Put operations.
 
 ```powershell
+aws sts get-caller-identity
+npm ci --prefix backend
 $env:Path = "$PWD\backend\node_modules\.bin;$env:Path"
 sam validate --lint
 sam build
 sam deploy --guided
 ```
 
-3. Copy the following stack outputs to the Amplify branch's build environment, then rebuild the branch. For a local production build, copy `web/.env.example` to `web/.env.local` and replace its placeholders. A local browser origin is not registered as a hosted callback. Use the configured Amplify URL for sign-in. Remove the local settings before returning to demo mode.
+3. Copy the following public stack outputs to the Amplify branch's build environment, then rebuild the branch. Keep URLs free of trailing slashes. Amplify runs `npm run build:deploy --prefix web`, which checks URL formats and matching regions. For a local release build, install web dependencies and put the values in `web/.env.deployment.local` using [the example](web/.env.example) as a guide. Use the configured Amplify URL for hosted sign-in.
 
 | SAM output | Vite setting |
 | --- | --- |
